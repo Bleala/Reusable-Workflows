@@ -15,6 +15,11 @@ on:
         required: false
         default: ''
         type: string
+      exclude_marker:
+        description: 'Regex (grep -E): a matched file with such a line excludes its directory and all subdirectories (e.g. ^//[[:space:]]*build:[[:space:]]*off), empty = off'
+        required: false
+        default: ''
+        type: string
       fail_on_findings:
         description: 'Fail the job if LTeX+ reports findings (default: report as warning annotations only)'
         required: false
@@ -418,6 +423,7 @@ jobs:
       - name: Check Spelling 📝🔍
         id: ltex-check
         env:
+          EXCLUDE_MARKER: ${{ inputs.exclude_marker }}
           FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
           # Java takes the encoding of file names and output from the locale, paths with umlauts must match
           LC_ALL: C.UTF-8
@@ -442,6 +448,37 @@ jobs:
             echo "::error::No files match: $(esc_data "$LTEX_FILES")"
             exit 1
           fi
+
+          # A file with a line matching exclude_marker (e.g. "// build: off" in the entry file of a frozen
+          # document) excludes its directory with all subdirectories, so nobody has to list them in files.
+          if [ -n "$EXCLUDE_MARKER" ]; then
+            # grep returns 2 for an invalid regex, stop with a clear message instead of failing per file
+            if grep -qE -- "$EXCLUDE_MARKER" /dev/null 2>/dev/null || [ $? -eq 1 ]; then :; else
+              echo "::error::exclude_marker is not a valid extended regex: $(esc_data "$EXCLUDE_MARKER")"
+              exit 1
+            fi
+            excluded_dirs=()
+            for file in "${files[@]}"; do
+              if grep -qE -- "$EXCLUDE_MARKER" "$file"; then
+                excluded_dirs+=("$(dirname "$file")")
+                echo "Excluded by exclude_marker: $(esc_data "$(dirname "$file")")/"
+              fi
+            done
+            kept=()
+            for file in "${files[@]}"; do
+              skip=0
+              for dir in "${excluded_dirs[@]}"; do
+                if [[ $file == "$dir"/* ]]; then skip=1; break; fi
+              done
+              if [ "$skip" -eq 0 ]; then kept+=("$file"); fi
+            done
+            files=("${kept[@]}")
+            if [ ${#files[@]} -eq 0 ]; then
+              echo "::notice::All files are excluded by exclude_marker, nothing to check"
+              exit 0
+            fi
+          fi
+
           declare -A checked=()
           for file in "${files[@]}"; do
             checked[$file]=1

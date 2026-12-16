@@ -21,7 +21,7 @@ on:
         default: false
         type: boolean
       files:
-        description: 'Glob expression(s) of files to check'
+        description: 'Glob expression(s) of files to check, a leading ! excludes the files it matches (e.g. **/*.md,!docs/old/**)'
         required: false
         default: '**/*.md'
         type: string
@@ -49,6 +49,11 @@ on:
         required: false
         default: ','
         type: string
+      timeout_minutes:
+        description: 'Time limit for ltex-cli-plus in minutes (1-55, the job stops after 60)'
+        required: false
+        default: 10
+        type: number
     secrets:
       GITHUB_WORKFLOW_TOKEN:
         description: 'The GITHUB_TOKEN for authentication.'
@@ -58,8 +63,9 @@ jobs:
   check-spelling:
     name: Check Spelling with LTeX+ 📝🔍
     runs-on: ubuntu-latest
-    # LanguageTool needs about a minute for a long document, more means something hangs
-    timeout-minutes: 20
+    # LanguageTool needs about a minute for a long document, more means something hangs. The check itself
+    # stops after inputs.timeout_minutes (at most 55), this limit only catches the steps around it.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -86,13 +92,19 @@ jobs:
           }
 
           # Expand a list of glob expressions (split by $SEPARATOR), print each existing file once, NUL-separated.
+          # An expression with a leading "!" excludes the files it matches, wherever it stands in the list.
+          # There "*" also matches "/", so "!docs/old/**" excludes everything below docs/old/.
           expand_globs() {
-            local glob match
-            local -a globs matches
+            local glob match exclude skip
+            local -a globs matches excludes=()
             local -A seen=()
             shopt -s globstar nullglob
             mapfile -t globs < <(split "$1")
             for glob in "${globs[@]}"; do
+              if [[ $glob == '!'* ]]; then excludes+=("${glob#!}"); fi
+            done
+            for glob in "${globs[@]}"; do
+              if [[ $glob == '!'* ]]; then continue; fi
               # Glob must expand here, so no quotes. Empty IFS keeps paths with spaces intact.
               IFS=
               # shellcheck disable=SC2206
@@ -105,7 +117,13 @@ jobs:
               for match in "${matches[@]}"; do
                 if [ -f "$match" ] && [ -z "${seen[$match]:-}" ]; then
                   seen[$match]=1
-                  printf '%s\0' "$match"
+                  skip=0
+                  for exclude in "${excludes[@]}"; do
+                    # Right side unquoted, so it matches as a pattern.
+                    # shellcheck disable=SC2053
+                    if [[ $match == $exclude ]]; then skip=1; break; fi
+                  done
+                  if [ "$skip" -eq 0 ]; then printf '%s\0' "$match"; fi
                 fi
               done
             done
@@ -406,10 +424,16 @@ jobs:
           LTEX_FILES: ${{ inputs.files }}
           LTEX_VERSION: ${{ inputs.ltex_version }}
           SEPARATOR: ${{ inputs.separator }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           # shellcheck source=/dev/null
           source "$RUNNER_TEMP/ltex-lint-lib.sh"
           echo "ltex-cli-plus ${LTEX_VERSION}"
+          # Whole minutes below the job timeout of 60, so a hang still ends with the log of this step.
+          if ! [[ $TIMEOUT_MINUTES =~ ^[0-9]+$ ]] || [ "$TIMEOUT_MINUTES" -lt 1 ] || [ "$TIMEOUT_MINUTES" -gt 55 ]; then
+            echo "::error::timeout_minutes must be a whole number from 1 to 55, got: $(esc_data "$TIMEOUT_MINUTES")"
+            exit 1
+          fi
           MD_COMMIT="$(git rev-parse HEAD)"
           export MD_COMMIT
 
@@ -427,7 +451,7 @@ jobs:
           # Exit code 0 = no findings, 3 = findings, anything else = ltex-cli-plus itself failed.
           # Own time limit below the job timeout, so a hang still ends with a clear error and the log.
           rc=0
-          timeout --kill-after=30s 10m ltex-cli-plus --client-configuration="$RUNNER_TEMP/ltex.json" "${files[@]}" \
+          timeout --kill-after=30s "${TIMEOUT_MINUTES}m" ltex-cli-plus --client-configuration="$RUNNER_TEMP/ltex.json" "${files[@]}" \
             > "$RUNNER_TEMP/ltex.out" 2> "$RUNNER_TEMP/ltex.err" || rc=$?
 
           # The output quotes repository content, it must not run as workflow commands.
@@ -439,7 +463,7 @@ jobs:
           echo "::endgroup::"
 
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-            echo "::error::ltex-cli-plus did not finish within 10 minutes and was stopped"
+            echo "::error::ltex-cli-plus did not finish within ${TIMEOUT_MINUTES} minutes and was stopped (input timeout_minutes)"
             exit 1
           elif [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
             echo "::error::ltex-cli-plus failed with exit code ${rc}, see the log"

@@ -38,12 +38,12 @@ on:
       ltex_sha256:
         description: 'SHA256 of ltex-ls-plus-<version>-linux-x64.tar.gz, must match ltex_version'
         required: false
-        default: '1e16df6c578dc76ff97d644445d126ba6fba5c2e8e174178ab86372652fd7612'
+        default: '17a8e662883c9e55bae1549c491cd09b8dafbabe7d2778f4461470f577a0d80b'
         type: string
       ltex_version:
         description: 'ltex-ls-plus version (contains ltex-cli-plus)'
         required: false
-        default: '18.7.0'
+        default: '19.0.0'
         type: string
       ref:
         description: 'Ref to checkout'

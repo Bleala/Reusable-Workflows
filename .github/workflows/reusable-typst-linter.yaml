@@ -112,12 +112,12 @@ on:
       typstyle_sha256:
         description: 'SHA256 of the typstyle x86_64-unknown-linux-gnu binary, must match typstyle_version (empty = no check)'
         required: false
-        default: 'ea790059cd05016a6f4282386ab7b4fc92f83faa0f5126d8216df2562d7596fd'
+        default: 'ac2069671cb114aa23fa922f7aca3344b5e982cdf97b78d8b577afc47ebe23c1'
         type: string
       typstyle_version:
         description: 'typstyle version, only used if check_format is true'
         required: false
-        default: '0.15.2'
+        default: '0.15.4'
         type: string
       warn_pattern:
         description: 'Extended regex reported as warning annotation in *.typ files (e.g. #todo\[), does not fail the job'
